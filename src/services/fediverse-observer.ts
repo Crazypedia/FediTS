@@ -28,19 +28,17 @@ export class FediverseObserverService {
     try {
       // GraphQL query for node information
       const query = `
-        query GetNode($host: String!) {
-          node(host: $host) {
+        query GetNode($domain: String!) {
+          node(domain: $domain) {
             name
-            host
-            software
-            version
-            uptime
-            users
-            statuses
-            connections
-            openRegistrations
-            lastSeen
-            upSince
+            host: domain
+            software: softwarename
+            version: fullversion
+            uptime: uptime_alltime
+            users: total_users
+            statuses: local_posts
+            openRegistrations: signup
+            lastSeen: date_laststats
           }
         }
       `;
@@ -53,7 +51,7 @@ export class FediverseObserverService {
         },
         body: JSON.stringify({
           query,
-          variables: { host: domain }
+          variables: { domain }
         }),
         signal: AbortSignal.timeout(10000)
       });
@@ -72,7 +70,8 @@ export class FediverseObserverService {
 
       if (result.data?.node) {
         console.log('Fediverse Observer data retrieved');
-        return result.data.node;
+        // node() can return an array even when queried by domain
+        return Array.isArray(result.data.node) ? result.data.node[0] : result.data.node;
       }
 
       return null;
@@ -88,10 +87,10 @@ export class FediverseObserverService {
   static async isInstanceUp(domain: string): Promise<boolean | null> {
     try {
       const query = `
-        query CheckUptime($host: String!) {
-          node(host: $host) {
-            uptime
-            lastSeen
+        query CheckUptime($domain: String!) {
+          node(domain: $domain) {
+            uptime: uptime_alltime
+            lastSeen: date_laststats
           }
         }
       `;
@@ -104,7 +103,7 @@ export class FediverseObserverService {
         },
         body: JSON.stringify({
           query,
-          variables: { host: domain }
+          variables: { domain }
         }),
         signal: AbortSignal.timeout(5000)
       });
@@ -114,9 +113,10 @@ export class FediverseObserverService {
       const result = await response.json();
 
       if (result.data?.node) {
+        const node = Array.isArray(result.data.node) ? result.data.node[0] : result.data.node;
         // If lastSeen is recent (within last hour), consider it up
-        if (result.data.node.lastSeen) {
-          const lastSeen = new Date(result.data.node.lastSeen);
+        if (node && node.lastSeen) {
+          const lastSeen = new Date(node.lastSeen);
           const hourAgo = new Date(Date.now() - 60 * 60 * 1000);
           return lastSeen > hourAgo;
         }
