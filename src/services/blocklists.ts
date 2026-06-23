@@ -24,13 +24,7 @@ const BLOCKLIST_SOURCES = {
   },
   IFTAS_DNI: {
     name: 'IFTAS DNI',
-    url: 'https://about.iftas.org/wp-content/uploads/2025/10/iftas-abandoned-unmanaged-latest.csv',
-    severity: 'critical' as const
-  },
-  // The Bad Space API (if available)
-  BAD_SPACE: {
-    name: 'The Bad Space',
-    apiUrl: 'https://thebadspace.org/api/v1',
+    url: 'https://about.iftas.org/wp-content/uploads/2025/10/iftas-dni-latest.csv',
     severity: 'critical' as const
   }
 };
@@ -44,6 +38,56 @@ const blocklistCache: Map<string, {
 const CACHE_DURATION = 1000 * 60 * 60; // 1 hour
 
 export class BlocklistService {
+  /**
+   * Simple CSV parser for Mastodon-style blocklists
+   */
+  private static parseCSV(csv: string, defaultSeverity: 'info' | 'warning' | 'critical'): Map<string, BlocklistEntry> {
+    const entries = new Map<string, BlocklistEntry>();
+    const lines = csv.split('\n');
+
+    lines.forEach((line, index) => {
+      const trimmedLine = line.trim();
+      if (!trimmedLine || trimmedLine.startsWith('#')) return;
+
+      // Simple CSV parser that handles quotes
+      const parts: string[] = [];
+      let current = '';
+      let inQuotes = false;
+
+      for (let i = 0; i < trimmedLine.length; i++) {
+        const char = trimmedLine[i];
+        if (char === '"') {
+          inQuotes = !inQuotes;
+        } else if (char === ',' && !inQuotes) {
+          parts.push(current.trim());
+          current = '';
+        } else {
+          current += char;
+        }
+      }
+      parts.push(current.trim());
+
+      if (parts.length > 0) {
+        const domain = parts[0].toLowerCase();
+        if (domain && domain !== 'domain' && !domain.startsWith('#')) {
+          const reason = parts[4]; // public_comment field in Mastodon CSV
+          entries.set(domain, {
+            domain,
+            reason: reason ? reason.replace(/^"|"$/g, '') : undefined,
+            severity: defaultSeverity
+          });
+
+          // Log first few entries for debugging
+          if (entries.size <= 3) {
+            console.log(`[Blocklist] CSV Entry[${entries.size}]: ${domain} - ${reason || 'no reason'}`);
+          }
+        }
+      }
+    });
+
+    return entries;
+  }
+
   /**
    * Fetch a blocklist from a URL
    */
@@ -62,6 +106,18 @@ export class BlocklistService {
       }
 
       console.log(`[Blocklist] Successfully fetched ${listName}, parsing data...`);
+
+      const contentType = response.headers.get('content-type') || '';
+      const isCSV = url.endsWith('.csv') || contentType.includes('text/csv') || contentType.includes('text/plain');
+
+      if (isCSV) {
+        const text = await response.text();
+        const entries = this.parseCSV(text, defaultSeverity);
+        console.log(`[Blocklist] ${listName} loaded ${entries.size} domains from CSV`);
+        return entries;
+      }
+
+      // Fallback to JSON
       const data = await response.json();
       const entries = new Map<string, BlocklistEntry>();
 
